@@ -21,13 +21,15 @@
  */
 
 /**
- * How long one command took on CSIRAC.
+ * How long one memory cycle took on CSIRAC, in seconds.
  *
- * The machine ran at about a thousand commands a second, so the two command
- * hoot in the programming manual sounds at about 500 Hz and a four command
- * loop at about 250. Everything audible follows from this one number.
+ * The main store was mercury delay line and a memory cycle is one revolution of
+ * it. Every instruction took a whole number of these — two, three or four — so
+ * this is the unit the machine's own clock counts in, and everything audible
+ * follows from it. The two command hoot in the programming manual is four
+ * memory cycles round, so it sounds at 250 Hz.
  */
-export const COMMAND_SECONDS = 0.001;
+export const MEMORY_CYCLE_SECONDS = 0.001;
 
 /**
  * How long one word drove the loudspeaker, in seconds.
@@ -48,7 +50,7 @@ export const COMMAND_SECONDS = 0.001;
  */
 export const SPEAKER_BURST_SECONDS = 0.001;
 
-/** A word sent to the speaker, and when. */
+/** A word sent to the speaker, and the machine's clock in memory cycles. */
 interface Pulse {
     word: number;
     at: number;
@@ -59,7 +61,7 @@ export class Speaker {
     private gain: GainNode | null = null;
     /** Where the next rendered buffer starts, in the audio context's clock. */
     private nextStart = 0;
-    /** The instruction count the last buffer was rendered up to. */
+    /** The machine's clock, in memory cycles, that the last buffer reached. */
     private renderedTo = 0;
     private pending: Pulse[] = [];
     /** State of the direct current block, carried across buffers. */
@@ -96,8 +98,8 @@ export class Speaker {
         const first = pulses[0].at;
         if (this.renderedTo === 0 || first - this.renderedTo > 2000) this.renderedTo = first;
 
-        const spanCommands = Math.max(now, pulses[pulses.length - 1].at + 1) - this.renderedTo;
-        const seconds = spanCommands * COMMAND_SECONDS;
+        const spanCycles = Math.max(now, pulses[pulses.length - 1].at + 1) - this.renderedTo;
+        const seconds = spanCycles * MEMORY_CYCLE_SECONDS;
         if (seconds <= 0) return;
 
         const rate = context.sampleRate;
@@ -113,7 +115,7 @@ export class Speaker {
         const samples = buffer.getChannelData(0);
 
         for (const pulse of pulses) {
-            const offset = Math.floor((pulse.at - this.renderedTo) * COMMAND_SECONDS * rate);
+            const offset = Math.floor((pulse.at - this.renderedTo) * MEMORY_CYCLE_SECONDS * rate);
             if (offset < 0 || offset >= frames) continue;
             // The word's digits set how hard the speaker is driven, which is what
             // gives one program a different voice from another.
@@ -135,7 +137,7 @@ export class Speaker {
         const startAt = Math.max(this.nextStart, context.currentTime + 0.02);
         source.start(startAt);
         this.nextStart = startAt + seconds;
-        this.renderedTo += spanCommands;
+        this.renderedTo += spanCycles;
     }
 
     /**

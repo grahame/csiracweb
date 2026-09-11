@@ -10,8 +10,8 @@
  * Rows at the head of a tape are read into store by the machine itself, one
  * row to one word, and run from 0 0, so nothing else is needed around them:
  * no primary to write and no control statements. That does cap a tape at the
- * 768 words the sequence register reaches before it turns over, which at a
- * thousand commands a second is about three quarters of a second of music.
+ * 768 words the sequence register reaches before it turns over, which at four
+ * or five hundred commands a second is about a second and a half of music.
  * These are motifs, not performances.
  *
  *   node tools/make-tunes.mjs
@@ -23,8 +23,26 @@ import { fileURLToPath } from "node:url";
 
 const TAPES = join(dirname(fileURLToPath(import.meta.url)), "..", "public", "tapes");
 
-/** How long one command took, and so what a given spacing sounds like. */
-const COMMAND_SECONDS = 0.001;
+/**
+ * How long one memory cycle took, and so what a given spacing sounds like.
+ *
+ * CSIRAC's commands did not all take the same time. The store was mercury
+ * delay line, a memory cycle is one revolution of it and lasted a millisecond,
+ * and a command took two, three or four of them depending on where it and the
+ * address it names sat in the revolution. Every row punched here names address
+ * 0 0, which is never late, so a row costs two memory cycles unless the row
+ * itself lands late in the revolution, which three addresses in every sixteen
+ * do. See `instructionCycles` in src/emulator/machine.ts.
+ */
+const MEMORY_CYCLE_SECONDS = 0.001;
+
+/** The three positions in a delay line's revolution that cost an extra cycle. */
+const LATE_IN_THE_MEMORY_CYCLE = new Set([12, 13, 14]);
+
+/** What a row costs, given the address it will be stored at. */
+function cyclesAt(address) {
+    return LATE_IN_THE_MEMORY_CYCLE.has(address % 16) ? 3 : 2;
+}
 /** The sequence register turns over at 24 0, so a tape cannot run past it. */
 const MAX_COMMANDS = 768;
 
@@ -57,17 +75,9 @@ function loudness(digits) {
     return { prelude, pulse: " 4 10" }; // A P, the accumulator to the loudspeaker
 }
 
-/**
- * The spacing, in commands, that comes nearest a wanted pitch. Only whole
- * numbers are available, so the higher the note the coarser the tuning: this
- * is why CSIRAC's music sounds the way it does, and the error is reported so
- * it can be seen rather than glossed over.
- */
-function spacingFor(hertz) {
-    const exact = 1 / (hertz * COMMAND_SECONDS);
-    const spacing = Math.max(2, Math.round(exact));
-    const actual = 1 / (spacing * COMMAND_SECONDS);
-    return { spacing, actual, cents: 1200 * Math.log2(actual / hertz) };
+/** The period a wanted pitch asks for, in memory cycles. */
+function periodFor(hertz) {
+    return 1 / (hertz * MEMORY_CYCLE_SECONDS);
 }
 
 /** Equal temperament, so the wanted pitch can be named in the usual way. */
@@ -91,33 +101,74 @@ function pitchOf(name) {
  */
 function punch(notes, digits) {
     const { prelude, pulse } = loudness(digits);
-    const rows = [...prelude];
+    const rows = [];
     const tuning = [];
+    let clock = 0;
+
+    /** Punch a row, and charge the clock for what it will cost where it lands. */
+    const emit = (row) => {
+        clock += cyclesAt(rows.length);
+        rows.push(row);
+    };
+    for (const row of prelude) emit(row);
 
     for (const [name, ms] of notes) {
-        const commands = Math.round(ms / (COMMAND_SECONDS * 1000));
+        const end = clock + ms;
         if (name === null) {
-            for (let n = 0; n < commands; n++) rows.push(REST);
+            while (clock < end) emit(REST);
             continue;
         }
-        const { spacing, actual, cents } =
-            typeof name === "object"
-                ? { spacing: name.every, actual: 1 / (name.every * COMMAND_SECONDS), cents: 0 }
-                : spacingFor(pitchOf(name));
+
+        const period = typeof name === "object" ? null : periodFor(pitchOf(name));
         const label = typeof name === "object" ? `every ${name.every}` : name;
-        tuning.push({ name: label, spacing, actual, cents, named: typeof name !== "object" });
-        for (let n = 0; n + spacing <= commands; n += spacing) {
-            rows.push(pulse);
-            for (let pad = 1; pad < spacing; pad++) rows.push(REST);
+        const sent = [];
+        if (period === null) {
+            // A loop given as a number of commands rather than as a pitch: punch
+            // it as written and report whatever pitch it comes to.
+            while (clock + name.every * 2 <= end) {
+                sent.push(clock);
+                emit(pulse);
+                for (let pad = 1; pad < name.every; pad++) emit(REST);
+            }
+        } else {
+            // Whole commands are all there is, so a word can only go to the
+            // speaker on a command boundary and the gap between two of them
+            // lands either side of the period wanted. Each word goes at whichever
+            // boundary is nearest its ideal moment, and the ideal moments keep
+            // running on by the exact period, so the error falls back the other
+            // way next time instead of piling up. That dither is what keeps a
+            // note in tune, and it is the trick T746's own tone loops use.
+            let target = clock;
+            while (clock < end) {
+                const cost = cyclesAt(rows.length);
+                if (clock + cost / 2 >= target) {
+                    sent.push(clock);
+                    target += period;
+                    emit(pulse);
+                } else {
+                    emit(REST);
+                }
+            }
+        }
+        if (sent.length > 1) {
+            const actual = 1000 / ((sent[sent.length - 1] - sent[0]) / (sent.length - 1));
+            const wanted = period === null ? actual : 1000 / period;
+            tuning.push({
+                name: label,
+                spacing: period === null ? name.every : Number((1000 / actual).toFixed(2)),
+                actual,
+                cents: 1200 * Math.log2(actual / wanted),
+                named: typeof name !== "object",
+            });
         }
     }
 
     rows.push(STOP);
-    return { rows, tuning };
+    return { rows, tuning, cycles: clock };
 }
 
 function tape(title, notes, extraComments = [], digits = 1) {
-    const { rows, tuning } = punch(notes, digits);
+    const { rows, tuning, cycles } = punch(notes, digits);
     if (rows.length > MAX_COMMANDS) {
         throw new Error(`${title}: ${rows.length} rows, past the ${MAX_COMMANDS} the machine reaches`);
     }
@@ -141,14 +192,14 @@ function tape(title, notes, extraComments = [], digits = 1) {
             : "       * Notes used, and how near the tape gets to them:",
         ...[...seen.values()].map((note) =>
             note.named
-                ? `       *   ${note.name.padEnd(3)} every ${String(note.spacing).padStart(2)} commands` +
+                ? `       *   ${note.name.padEnd(3)} a word every ${note.spacing.toFixed(1).padStart(5)} ms` +
                   ` = ${note.actual.toFixed(1).padStart(6)} Hz (${note.cents >= 0 ? "+" : ""}${note.cents.toFixed(0)} cents)`
                 : `       *   a loop of ${note.spacing} commands = ${note.actual.toFixed(1)} Hz`,
         ),
         " 0  0  ",
     ];
 
-    return { text: [...heading, ...rows, "       ", ""].join("\r\n"), rows: rows.length, tuning };
+    return { text: [...heading, ...rows, "       ", ""].join("\r\n"), rows: rows.length, tuning, cycles };
 }
 
 /**
@@ -159,22 +210,34 @@ function tape(title, notes, extraComments = [], digits = 1) {
 const TUNES = {
     "Scale.cvt": {
         title: "A scale, to hear what CSIRAC could and could not play",
+        // A moment of silence between the notes, so the eight are heard as
+        // eight. Running them together leaves one pitch sliding into the next,
+        // which is also why T746's tune tapes silence the speaker between two
+        // notes of the same pitch.
         notes: [
-            ["C3", 90],
-            ["D3", 90],
-            ["E3", 90],
-            ["F3", 90],
-            ["G3", 90],
-            ["A3", 90],
-            ["B3", 90],
-            ["C4", 130],
+            ["C3", 80],
+            [null, 15],
+            ["D3", 80],
+            [null, 15],
+            ["E3", 80],
+            [null, 15],
+            ["F3", 80],
+            [null, 15],
+            ["G3", 80],
+            [null, 15],
+            ["A3", 80],
+            [null, 15],
+            ["B3", 80],
+            [null, 15],
+            ["C4", 120],
         ],
         comments: [
-            "The spacing has to be a whole number of commands, and there are",
-            "fewer to choose from the higher you go, so these eight notes come",
-            "out as only five pitches: E and F share a spacing of 6, G and A",
-            "share 5, and B and C share 4. That is not a fault in the tape. It",
-            "is the whole of why CSIRAC music sounds the way it does.",
+            "A word can only go to the speaker on a command boundary, and a",
+            "command is two or three memory cycles, so no note sits exactly",
+            "where it should. Each one is punched at whichever boundary is",
+            "nearest, which leaves the gaps falling either side of the pitch",
+            "wanted, and the ear hears the average. That dither is how the",
+            "CSIRAC music was tuned, and it is what T746's own tone loops do.",
         ],
     },
     "Chime.cvt": {
@@ -194,15 +257,18 @@ const TUNES = {
     },
     "Hoot.cvt": {
         title: "The hoot, as the programming manual gives it",
-        // The manual's hoot stop is a loop of two commands, not a note: at a
-        // thousand commands a second that is 500 Hz. Written as a pitch it would
-        // land on B4, which is a name CSIRAC's paperwork never used for it.
+        // The manual's hoot stop is a loop of two commands, not a note. Two
+        // commands is four or five memory cycles, so it sounds at about 230 Hz.
+        // Writing it as a pitch would put a name on it that CSIRAC's own
+        // paperwork never did.
         notes: [[{ every: 2 }, 700]],
         comments: [
             "The manual gives the hoot stop as the two command loop",
             "31 31 K P / 31 30 K PS, a tone at one cycle per two commands.",
             "This is that loop written straight out: a word to the speaker,",
-            "one command of marking time, and round again, so 500 Hz.",
+            "one command of marking time, and round again. A command is two",
+            "or three memory cycles of a millisecond each, so it sounds at",
+            "about 230 Hz rather than the 500 a millisecond a command implies.",
         ],
     },
 };
@@ -212,12 +278,12 @@ for (const [name, spec] of Object.entries(TUNES)) {
     writeFileSync(join(TAPES, name), built.text);
     console.log(
         `${name.padEnd(14)} ${String(built.rows).padStart(3)} rows,`,
-        `${(built.rows * COMMAND_SECONDS).toFixed(2)}s`,
+        `${(built.cycles * MEMORY_CYCLE_SECONDS).toFixed(2)}s`,
     );
     for (const note of built.tuning.filter((n, i, a) => a.findIndex((m) => m.name === n.name) === i)) {
         if (note.named) {
             console.log(
-                `   ${note.name.padEnd(3)} every ${String(note.spacing).padStart(2)} =`,
+                `   ${note.name.padEnd(3)} a word every ${note.spacing.toFixed(1).padStart(5)} ms =`,
                 `${note.actual.toFixed(1).padStart(6)} Hz (${note.cents >= 0 ? "+" : ""}${note.cents.toFixed(0)} cents)`,
             );
         } else {

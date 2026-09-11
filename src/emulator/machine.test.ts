@@ -104,7 +104,7 @@ describe("the short demonstration tapes", () => {
 });
 
 describe("the tune tapes", () => {
-    /** When each word went to the speaker, in commands since execution began. */
+    /** When each word went to the speaker, in memory cycles since execution began. */
     function play(name: string): number[] {
         const machine = load(name);
         const at: number[] = [];
@@ -130,28 +130,74 @@ describe("the tune tapes", () => {
     }
 
     /**
+     * The pitch of each note, as the mean spacing of the words sent while it
+     * sounded. The notes run straight into one another on these tapes, so the
+     * spans are the ones the tape was punched to — `tools/make-tunes.mjs` — and
+     * not something to be found in the pulses.
+     */
+    function pitches(at: number[], spans: readonly (readonly [start: number, end: number])[]): number[] {
+        // The spans are measured from the first word sent, because the tape may
+        // open with a few commands that build the word up before any of it is
+        // heard, and because the clock is read after a command rather than
+        // before it.
+        const origin = at[0];
+        return spans.map(([start, end]) => {
+            const gaps = at
+                .slice(1)
+                .map((pulse, index) => ({ at: at[index] - origin, gap: pulse - at[index] }))
+                .filter((entry) => entry.at >= start && entry.at < end)
+                .map((entry) => entry.gap);
+            return 1000 / (gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length);
+        });
+    }
+
+    /** Note spans from a run of lengths in milliseconds, as the tape lays them out. */
+    function spansOf(lengths: readonly number[]): [number, number][] {
+        const spans: [number, number][] = [];
+        let start = 0;
+        for (const length of lengths) {
+            spans.push([start, start + length]);
+            start += length;
+        }
+        return spans;
+    }
+
+    /** Check each note landed within a quarter tone of where it was aimed. */
+    function expectInTune(heard: number[], wanted: readonly number[]) {
+        expect(heard.length).toBe(wanted.length);
+        heard.forEach((hertz, note) => {
+            expect(Math.abs(1200 * Math.log2(hertz / wanted[note]))).toBeLessThan(50);
+        });
+    }
+
+    /**
      * The programming manual gives the hoot stop as the two command loop
      * `31 31 K P` / `31 30 K PS`, so the tape has to be that loop and not a
-     * note that merely sounds like one. At about a thousand commands a second
-     * two commands is 500 Hz.
+     * note that merely sounds like one. Two commands is four or five memory
+     * cycles, so it sounds at about 230 Hz.
      */
     it("sounds the hoot at one cycle every two commands, as the manual gives it", () => {
         const at = play("Hoot.cvt");
         expect(at.length).toBeGreaterThan(100);
-        expect(spacings(at)).toEqual([2]);
+        expect(spacings(at)).toEqual([4, 5, 6]);
+        expectInTune(pitches(at, [[0, 700]]), [228.8]);
     });
 
-    it("plays a scale that gets coarser as it rises", () => {
+    it("plays a scale, each note dithered to land near its pitch", () => {
         const at = play("Scale.cvt");
-        // Eight notes over five spacings: the top of the scale runs out of room,
-        // which is why CSIRAC's music sounds as it does.
-        expect(spacings(at)).toEqual([4, 5, 6, 7, 8]);
+        // C D E F G A B C, and every one within a quarter tone of where it
+        // should be: no two of the eight share a spacing any longer, because
+        // the gaps fall either side of the pitch rather than rounding to it.
+        const spans = spansOf([90, 90, 90, 90, 90, 90, 90, 130]);
+        expectInTune(pitches(at, spans), [130.8, 146.8, 164.8, 174.6, 196.0, 220.0, 246.9, 261.6]);
     });
 
     it("plays the chime, and stops", () => {
         const at = play("Chime.cvt");
         expect(at.length).toBeGreaterThan(50);
-        expect(spacings(at)).toEqual([5, 6, 7, 8]);
+        // E3, C3, D3, G3, the four notes of a doorbell, with a rest between each.
+        const spans = spansOf([150, 20, 150, 20, 150, 20, 220]).filter((_, index) => index % 2 === 0);
+        expectInTune(pitches(at, spans), [164.8, 130.8, 146.8, 196.0]);
     });
 
     it("drives the speaker twice as hard for the chime as for the others", () => {

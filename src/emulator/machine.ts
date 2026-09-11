@@ -56,6 +56,66 @@ const T001_PRIMARY_AND_CONTROL = [
     1038170, 12107, 11095, 443, 1024398,
 ] as const;
 
+/**
+ * Where in a delay line's revolution a word sits, and when that is too late.
+ *
+ * The main store was mercury delay lines, sixteen words to a revolution, and a
+ * revolution is the memory cycle. A word can only be read as it comes past the
+ * head, so where it sits in the revolution decides how long the control unit
+ * waits for it. Since a store address is `m n` with n counting words inside the
+ * line, the position is the address modulo sixteen.
+ *
+ * The three positions that are too late are the last three before the cycle
+ * boundary: the control unit has given up and taken another cycle by the time
+ * they come round. That the boundary falls between positions 14 and 15 rather
+ * than at 0 is just where the addressing origin happens to sit against the
+ * timing.
+ */
+const LATE_IN_THE_MEMORY_CYCLE = new Set([12, 13, 14]);
+
+/**
+ * How many memory cycles an instruction takes.
+ *
+ * This is the whole of CSIRAC's pitch control, and the reason the music sounds
+ * like music rather than like a buzz. *The Last of the First* describes the
+ * control unit: the Mk1 ran a fixed cycle of four memory cycles, of which two
+ * were spent waiting to be sure an address had come round, and
+ *
+ * > Maston Beard's Mk2 design checked whether the memory address was found
+ * > before the "wasted" cycle started. If so, either step 3 could occur a cycle
+ * > earlier or the next instruction cycle could start a cycle earlier. The Mk2
+ * > instructions executed in 2, 3 or 4 memory cycles depending on the
+ * > instruction address and the memory address used by the instruction (except
+ * > multiply which needed four cycle times anyhow).
+ *
+ * So an instruction costs two cycles, plus one for each of its two addresses
+ * that comes round too late in the revolution to be caught in time.
+ *
+ * **Which positions are too late was recovered from the music.** T746 carries a
+ * table of the frequency it wants for each of its 39 semitones, and 31 of its
+ * tone loops are used by the tune tapes; every one of those loops must come out
+ * at the frequency the table asks for. Of the 65536 possible sets of late
+ * positions, exactly one gets all 31 loops right to the cycle, and it is the
+ * three above. See `docs/player.md`.
+ *
+ * The two exceptions are on weaker ground than the rule. Multiply is the book's
+ * own, and only one multiply appears in the loops. Source K reading no store
+ * address rests on one instruction too, though it follows from what the gate is:
+ * K offers the address digits themselves, so there is no address to present to
+ * the store and nothing to wait for.
+ */
+export function instructionCycles(at: number, address: number, source: number, destination: number): number {
+    // XB, multiply, formed the product by repeated addition and took the lot.
+    if (destination === 12) return 4;
+
+    let cycles = 2;
+    if (LATE_IN_THE_MEMORY_CYCLE.has(at & 15)) cycles++;
+    // Source K is the instruction's own address digits, so no address goes to
+    // the store and there is no second word to wait for.
+    if (source !== 26 && LATE_IN_THE_MEMORY_CYCLE.has(address & 15)) cycles++;
+    return cycles;
+}
+
 export class Machine {
     // ---- Registers -----------------------------------------------------------
 
@@ -184,10 +244,24 @@ export class Machine {
      * gives the "hoot" as the two command loop `31 31 K P` / `31 30 K PS`, which
      * is a tone at one cycle per two commands.
      *
-     * The word and the instruction count are both passed, so that a caller can
-     * work out the pitch from the spacing rather than guessing at it.
+     * The word and the machine's clock in memory cycles are both passed, so that
+     * a caller can work out the pitch from the spacing rather than guessing at
+     * it. The clock rather than the instruction count, because instructions did
+     * not all take the same time and the whole of CSIRAC's pitch control was
+     * the difference. See {@link memoryCycles}.
      */
     onHoot: ((word: number, at: number) => void) | null = null;
+
+    /**
+     * How long the machine has been running, in memory cycles.
+     *
+     * A memory cycle is one revolution of a mercury delay line, a millisecond,
+     * and it is the unit CSIRAC's control unit counted in: every instruction
+     * took a whole number of them. This is the clock the loudspeaker is driven
+     * from, because the pitch of a note is the spacing of the pulses in real
+     * time and not in instructions. See {@link instructionCycles}.
+     */
+    memoryCycles = 0;
 
     /**
      * How many words have gone to the loudspeaker since execution began.
@@ -242,6 +316,7 @@ export class Machine {
      */
     beginExecution(): void {
         this.instructionCount = 0;
+        this.memoryCycles = 0;
         this.hootCount = 0;
         this.teleprinterFigureShift = true;
         this.punchFigureShift = true;
@@ -326,7 +401,8 @@ export class Machine {
      */
     step(): StopReason | null {
         // Fetch. The sequence register holds the address in p11 units.
-        let instruction = toWord(this.m[this.s >> 10]);
+        const fetchedFrom = this.s >> 10;
+        let instruction = toWord(this.m[fetchedFrom]);
         // A preceding PK asks for K to be added to this instruction, which is how
         // CSIRAC did indexed addressing.
         if (this.plusK) instruction = toWord(instruction + this.k);
@@ -357,6 +433,8 @@ export class Machine {
         // register carries round to zero there rather than at the top of its range.
         this.s = toWord(this.s + P11);
         if (this.s >> 10 > fromScale32(24, 0)) this.s = 0;
+
+        this.memoryCycles += instructionCycles(fetchedFrom, this.address, this.src, this.des);
 
         this.source = toWord(this.readSource());
         this.writeDestination(this.source);
@@ -598,7 +676,7 @@ export class Machine {
             case 10: // P - the loudspeaker
                 if (word !== 0) {
                     this.hootCount++;
-                    this.onHoot?.(word, this.instructionCount);
+                    this.onHoot?.(word, this.memoryCycles);
                 }
                 break;
             case 11: // B - replace B

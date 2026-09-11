@@ -11,20 +11,30 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { renderPrinterText } from "../emulator/format";
 import { Machine } from "../emulator/machine";
-import { runBatch } from "../emulator/run";
+import { runBatch, runCycles } from "../emulator/run";
 import { Tape } from "../emulator/tape";
 import { Speaker } from "./speaker";
 import { STORE_WORDS } from "../emulator/word";
 
 /**
- * How fast the machine runs, in instructions per animation frame.
+ * How fast the machine runs, in memory cycles per animation frame.
  *
- * CSIRAC obeyed about a thousand commands a second, and that is the only speed
- * there is: seventeen to a frame comes to about that. The control desk had no
- * speed switch, and the displays and the loudspeaker were both meant to be
- * watched and heard at this rate, so nothing here offers to change it.
+ * A memory cycle is one revolution of a mercury delay line and lasted a
+ * millisecond, so seventeen to a frame is about a thousand a second: real time.
+ * That comes to four or five hundred commands a second, which is the speed the
+ * machine actually ran at, because an instruction took two, three or four
+ * memory cycles depending on where it and its operand sat in the store.
+ *
+ * Counting memory cycles rather than commands is what keeps the loudspeaker
+ * honest. The pitch of a note is the spacing of its pulses in milliseconds, so
+ * the machine has to advance a millisecond of its own time for every
+ * millisecond of yours or the sound runs away from the clock.
+ *
+ * The control desk had no speed switch, and the displays and the loudspeaker
+ * were both meant to be watched and heard at this rate, so nothing here offers
+ * to change it.
  */
-export const COMMANDS_PER_FRAME = 17;
+export const MEMORY_CYCLES_PER_FRAME = 17;
 
 /** Everything the console displays, copied out of the machine after each batch. */
 export interface MachineView {
@@ -195,8 +205,8 @@ export function useMachine({ keepsDrum = true }: MachineOptions = {}) {
         if (!running) return;
         let frame = 0;
         const tick = () => {
-            const result = runBatch(machine, COMMANDS_PER_FRAME);
-            speaker.flush(machine.instructionCount);
+            const result = runCycles(machine, MEMORY_CYCLES_PER_FRAME);
+            speaker.flush(machine.memoryCycles);
             setView(snapshot(machine, memoryStart));
 
             if (result.reason === null) {
