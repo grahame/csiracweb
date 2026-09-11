@@ -510,6 +510,16 @@ export class Machine {
     }
 
     private readInputRegister(): number {
+        // A 12-hole data tape has to be threaded before it can be read, and this
+        // is the first moment the machine knows the reader is on it. Threading
+        // pulls the blank leader through the head and leaves the first punched
+        // row in the input register; a tape with no leader is untouched. See
+        // `Tape.thread`.
+        if (!this.reader5Hole && this.readData && this.dataTape) {
+            const leader = this.dataTape.thread();
+            if (leader !== null) this.i = leader;
+        }
+
         const value = this.i | this.iSwitches;
 
         if (this.reader5Hole && !this.primaryStored && !this.readData) {

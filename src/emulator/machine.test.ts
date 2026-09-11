@@ -12,7 +12,7 @@ import { renderPrinterText } from "./format";
 import { Machine } from "./machine";
 import { runToStop } from "./run";
 import { Tape } from "./tape";
-import { P11, P20, fromScale32, fromScale32Quad, toSigned } from "./word";
+import { P11, P19, P20, fromScale32, fromScale32Quad, toSigned } from "./word";
 
 const TAPES = join(import.meta.dirname, "..", "..", "public", "tapes");
 
@@ -429,5 +429,89 @@ describe("ITEST, the 5-hole input routine test", () => {
         // The first five values are read as fractions, the rest as integers.
         expect(fractions.slice(0, 5)).toEqual(["-0.003456", "0.250000", "0.250000", "0.000000", "-0.739634"]);
         expect(integers.slice(5)).toEqual([2793, -45, 0, 524287, -524288, 2793 * -1, -2793]);
+    });
+});
+
+describe("threading a tape into the reader", () => {
+    it("pulls the blank leader through, leaving the first punched row in the register", () => {
+        const leader = new Tape("leader.mus", [" 0  0", " 0  0", "31 31XY", "17  4", ""].join("\n"));
+        expect(leader.thread()).toBe(fromScale32(31, 31) | P19 | P20);
+        expect(leader.position).toBe(3);
+        // Threading happens once, however often the reader is switched over.
+        expect(leader.thread()).toBeNull();
+        expect(leader.position).toBe(3);
+    });
+
+    it("leaves a tape with no leader where it is", () => {
+        // Sqrt.dat starts with a punched row, and its program expects the first
+        // I to hand over whatever the input register happened to hold.
+        const threaded = new Tape("Sqrt.dat", readFileSync(join(TAPES, "Sqrt.dat"), "utf8"));
+        expect(threaded.thread()).toBeNull();
+        expect(threaded.position).toBe(0);
+    });
+});
+
+describe("the music player (T746) and its tune tapes", () => {
+    /**
+     * Play a tune the way an operator would: read the player in, press U to put
+     * the reader on the tune tape, then RETURN.
+     *
+     * Every note is collected as the row that asked for it and the words that
+     * went to the speaker while it sounded, so the tests below can talk about
+     * notes rather than about pulses.
+     */
+    function play(tune: string) {
+        const machine = load("player.cvt", tune);
+        machine.readFrom(true);
+
+        const notes: { pitch: number; duration: number; pulses: number }[] = [];
+        machine.onHoot = () => {
+            if (notes.length) notes[notes.length - 1].pulses++;
+        };
+        for (let obeyed = 0; obeyed < 3_000_000; obeyed++) {
+            // The row just read is in C once the I C at 0 26 has been obeyed.
+            const readingARow = machine.s >> 10 === fromScale32(0, 26);
+            if (machine.step()) break;
+            if (readingARow) notes.push({ pitch: machine.c >> 5, duration: machine.c & 31, pulses: 0 });
+        }
+        return { machine, notes };
+    }
+
+    it("plays Scale.mus as thirty-two rising notes", () => {
+        const { machine, notes } = play("Scale.mus");
+
+        // The tape is a chromatic scale, pitch 0 to 31, every note the same length.
+        const scale = notes.filter((note) => note.pulses > 0);
+        expect(scale.map((note) => note.pitch)).toEqual([...Array(32).keys()]);
+        expect(scale.every((note) => note.duration === 2)).toBe(true);
+        // The player stops at the first blank row, so the blank tail is left unread.
+        expect(machine.dataTape?.position).toBe(37);
+    });
+
+    it("plays Tune1.mus to the end of the tape", () => {
+        const { machine, notes } = play("Tune1.mus");
+        expect(notes.length).toBeGreaterThan(900);
+        expect(notes.reduce((total, note) => total + note.pulses, 0)).toBe(29882);
+        expect(machine.dataTape?.position).toBe(1020);
+    });
+
+    /**
+     * The one thing the player's own tables settle: what pitch each row asks for.
+     *
+     * The table at 2 18 is indexed by the pitch digit and holds 240 x 2^(p/12)
+     * divided by however many words the tone loop sends to the speaker each time
+     * round, so the notes are equally tempered semitones over a range of 39. The
+     * count of words the player sends for a note is that frequency times the
+     * length the duration digit asks for, and this checks that it is: the rows
+     * mean semitones and beats, not machine timings.
+     */
+    it("sends words to the speaker in proportion to pitch and duration", () => {
+        const { notes } = play("Tune1.mus");
+        const sounded = notes.filter((note) => note.pulses > 0 && note.pitch < 39);
+        expect(sounded.length).toBeGreaterThan(600);
+
+        const ratios = sounded.map((note) => note.pulses / (240 * 2 ** (note.pitch / 12)) / note.duration);
+        const mean = ratios.reduce((total, ratio) => total + ratio, 0) / ratios.length;
+        expect(mean).toBeCloseTo(0.015, 3);
     });
 });

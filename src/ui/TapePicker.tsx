@@ -111,11 +111,16 @@ export const CSIRAC_TAPES = [
     {
         name: "player.cvt",
         title: "Music player (T746)",
-        data: [],
+        data: ["Tune1.mus", "Scale.mus"],
         notes:
             "The program that played tunes on the loudspeaker, dated 1998 when the CSIRAC " +
-            "music was reconstructed. It reads its tune from a data tape whose format has not " +
-            "been worked out – if you have an example file, please email frgrahame@bowland.au",
+            "music was reconstructed. Choose a tune, read the program in, press U to switch " +
+            "the reader to the tune tape, then RETURN. A tune tape row is a note – pitch in " +
+            "semitones, then how long to hold it – and a row with a Y punch sets how hard the " +
+            "speaker is driven, which is how the tune is phrased. The tune will not come out " +
+            "in tune: CSIRAC set its pitch by how long each command took, and that depended " +
+            "on where in the mercury store the command and its operand sat, which this " +
+            "emulator does not reproduce.",
     },
 ] as const;
 
@@ -226,7 +231,7 @@ export const NEW_TAPE = [
  * else can still be chosen — the list is a suggestion, not a gate — but a
  * folder of tapes is easier to find a tape in when the rest is greyed out.
  */
-const TAPE_FILES = ".cvt,.dat,.txt,text/plain";
+const TAPE_FILES = ".cvt,.dat,.mus,.txt,text/plain";
 
 interface TapePickerProps {
     onMount: (program: TapeFile, data: TapeFile | null, howToRun?: string, walkthrough?: Walkthrough | null) => void;

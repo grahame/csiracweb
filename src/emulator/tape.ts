@@ -85,6 +85,8 @@ export class Tape {
 
     /** Cursor for the row-at-a-time reader. */
     private lineIndex = 0;
+    /** Set once the tape has been threaded into the reader. See `thread`. */
+    private threaded = false;
     /** Cursor for the 5-hole program reader, which works on raw characters. */
     private charIndex = 0;
     private lastChar = "";
@@ -146,6 +148,37 @@ export class Tape {
             if (error || value !== 0) return false;
         }
         return true;
+    }
+
+    /**
+     * Thread the tape into the reader, returning the row left in the input
+     * register, or null if there was nothing to thread.
+     *
+     * A reel of paper tape begins with blank leader, which is what the operator
+     * feeds through the reading head to get the tape started. The head reads
+     * whatever passes it, so once the first punched row is under it that row is
+     * in the input register — which is exactly the state a program that reads
+     * one row behind the tape needs to be in before its first `I`.
+     *
+     * A tape with no leader is already threaded at its first row and nothing is
+     * pulled through, which is why this returns null rather than reading one:
+     * `Sqrt.dat` starts with a punched row and its program expects the first `I`
+     * to hand over whatever the register happened to hold.
+     *
+     * Threading happens once. Calling this again does nothing, so a program may
+     * switch between the readers as often as it likes.
+     */
+    thread(): number | null {
+        if (this.threaded) return null;
+        this.threaded = true;
+        if (this.lineIndex !== 0) return null;
+        if (parseRow(this.lines[0] ?? "").value !== 0) return null;
+
+        while (!this.atEnd) {
+            const value = this.readRow();
+            if (value !== 0) return value;
+        }
+        return null;
     }
 
     /**

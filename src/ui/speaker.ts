@@ -29,6 +29,25 @@
  */
 export const COMMAND_SECONDS = 0.001;
 
+/**
+ * How long one word drove the loudspeaker, in seconds.
+ *
+ * A word did not reach the speaker as an instant click. CSIRAC's store was
+ * mercury delay line with a memory cycle of a millisecond, and the digit train
+ * a word sent to destination P occupied one of those cycles, so the speaker was
+ * driven for a millisecond and then let go.
+ *
+ * This is audible, and it is what the surviving recordings sound like. A pulse
+ * train of millisecond bursts at 266 Hz — a four millisecond period — is a
+ * quarter duty rectangular wave, which nulls every fourth harmonic. Measured
+ * against the reference recording in `docs/csirac-sample-abc.mp3`, the fourth,
+ * eighth and twelfth harmonics are all some thirty decibels down on the first,
+ * exactly as a quarter duty wave puts them, and the first three harmonics come
+ * out at 0, -4.3 and -9.3 dB against this model's 0, -3.6 and -11.9. A short
+ * click instead gives 0, -0.4 and -1.0: far too bright, and with no null.
+ */
+export const SPEAKER_BURST_SECONDS = 0.001;
+
 /** A word sent to the speaker, and when. */
 interface Pulse {
     word: number;
@@ -43,6 +62,9 @@ export class Speaker {
     /** The instruction count the last buffer was rendered up to. */
     private renderedTo = 0;
     private pending: Pulse[] = [];
+    /** State of the direct current block, carried across buffers. */
+    private dcIn = 0;
+    private dcOut = 0;
 
     /** Record a word going to the speaker. */
     push(word: number, at: number): void {
@@ -96,8 +118,13 @@ export class Speaker {
             // The word's digits set how hard the speaker is driven, which is what
             // gives one program a different voice from another.
             const strength = popCount(pulse.word) / 20;
-            writeClick(samples, offset, strength, rate);
+            writeBurst(samples, offset, strength, rate);
         }
+
+        // The speaker and its amplifier passed no direct current, so a train of
+        // one-sided bursts came out centred on zero. The filter state is kept
+        // between buffers, or every join would be heard as a click of its own.
+        this.blockDirectCurrent(samples, rate);
 
         const source = context.createBufferSource();
         source.buffer = buffer;
@@ -111,11 +138,33 @@ export class Speaker {
         this.renderedTo += spanCommands;
     }
 
+    /**
+     * Centre the waveform on zero, as the speaker's own coupling did.
+     *
+     * A one pole high pass at a few tens of hertz, which is well below anything
+     * CSIRAC could play, so it takes the offset out and leaves the tone alone.
+     * The state carries over from the last buffer because these are rendered a
+     * batch at a time and butted together.
+     */
+    private blockDirectCurrent(samples: Float32Array, rate: number): void {
+        const decay = Math.exp((-2 * Math.PI * 30) / rate);
+        for (let n = 0; n < samples.length; n++) {
+            const input = samples[n];
+            this.dcOut = input - this.dcIn + decay * this.dcOut;
+            this.dcIn = input;
+            // The cone could not be driven past its stops, however many words
+            // arrived at once.
+            samples[n] = Math.max(-1, Math.min(1, this.dcOut));
+        }
+    }
+
     /** Forget anything queued, for when a program is stopped or restarted. */
     reset(): void {
         this.pending = [];
         this.renderedTo = 0;
         this.nextStart = 0;
+        this.dcIn = 0;
+        this.dcOut = 0;
     }
 
     close(): void {
@@ -130,7 +179,7 @@ export class Speaker {
             if (!this.context) {
                 this.context = new AudioContext();
                 this.gain = this.context.createGain();
-                this.gain.gain.value = 0.18;
+                this.gain.gain.value = 0.09;
                 this.gain.connect(this.context.destination);
             }
             if (this.context.state === "suspended") void this.context.resume();
@@ -143,15 +192,20 @@ export class Speaker {
 }
 
 /**
- * One pulse: a sharp rise and a quick decay, which is what a speaker driven by
- * a digit train actually does. A train of these at rate f is heard as a tone
- * of pitch f, with the buzz that CSIRAC was known for.
+ * One word at the speaker: driven hard for a memory cycle, then let go.
+ *
+ * A train of these at rate f is heard as a tone of pitch f, with the buzz
+ * CSIRAC was known for. The edges are eased over a few samples because the cone
+ * had mass and could not step; without that the corners alias into a whistle
+ * that the machine never made.
  */
-function writeClick(samples: Float32Array, offset: number, strength: number, rate: number) {
-    const length = Math.max(2, Math.round(rate * 0.0004));
+function writeBurst(samples: Float32Array, offset: number, strength: number, rate: number) {
+    const length = Math.max(2, Math.round(rate * SPEAKER_BURST_SECONDS));
+    const edge = Math.max(1, Math.round(rate * 0.00005));
     for (let n = 0; n < length && offset + n < samples.length; n++) {
-        const decay = 1 - n / length;
-        samples[offset + n] += strength * decay * decay;
+        const rise = Math.min(1, (n + 1) / edge);
+        const fall = Math.min(1, (length - n) / edge);
+        samples[offset + n] += strength * Math.min(rise, fall);
     }
 }
 
