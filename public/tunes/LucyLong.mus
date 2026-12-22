@@ -1,0 +1,37 @@
+       * Lucy Long, worked back from the one recording of the CSIRAC music
+       *
+       * Four seconds of Paul Doornbusch's reconstruction survive as
+       * docs/csirac-sample-abc.mp3. The Age of 27 July 1960 reports CSIRAC
+       * humming Lucy Long, and player.cvt is headed with that name, so this
+       * is taken to be it. Punched by tools/make-lucy-long.mjs, not
+       * recovered from CSIRAC: it is a transcription, not a tape image.
+       *
+       * Each note, as measured and as punched:
+       *   G3   195.4 Hz -> semitone 20,  3 beats (+27 cents)
+       *   E3   163.6 Hz -> semitone 17, 10 beats (+34 cents)
+       *   E3   163.6 Hz -> semitone 17,  3 beats (+34 cents)
+       *   F3   175.1 Hz -> semitone 18,  3 beats (+16 cents)
+       *   G3   195.4 Hz -> semitone 20,  3 beats (+27 cents)
+       *   E4   312.5 Hz -> semitone 28,  6 beats (+14 cents; rounding would say 29, which is the wrong loop)
+       *   E4   312.4 Hz -> semitone 28,  6 beats (+14 cents; rounding would say 29, which is the wrong loop)
+       *   C4   261.0 Hz -> semitone 25, 11 beats (+25 cents)
+       *
+       * The player's scale is 62.5 x 2^(n/12) Hz, which comes out about a
+       * third of a semitone above the recording. That is a clock difference,
+       * not a tuning error: see docs/player.md.
+ 0  0  
+31 31 Y   the speaker word: ten digits and p20
+20  3   G3
+17 10   E3
+ 0  0 Y   silence
+17  2   the rest
+31 31 Y   and on again
+17  3   E3
+18  3   F3
+20  3   G3
+28  6   E4
+28  6   E4
+25 11   C4
+ 0  0  
+ 0  0  
+ 0  0  
