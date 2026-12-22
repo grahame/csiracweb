@@ -8,7 +8,8 @@
  * the switch-on positions would be telling them the opposite of the truth.
  *
  * There is no speed selector. The control desk had none, and the machine here
- * always runs at CSIRAC's own thousand commands a second.
+ * always runs at CSIRAC's own thousand memory cycles a second, which is four or
+ * five hundred commands: a command took two, three or four of them.
  */
 
 import { toScale32, toScale32Quad } from "../emulator/word";

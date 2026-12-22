@@ -14,10 +14,15 @@
  * or five hundred commands a second is about a second and a half of music.
  * These are motifs, not performances.
  *
- *   node tools/make-tunes.mjs
+ * `public/tapes` holds tape images, and a tape image is an archive: nothing
+ * should rewrite one by accident. So this checks by default and reports what
+ * it finds, and only punches fresh tapes when told to.
+ *
+ *   node tools/make-tunes.mjs            check the bundled tapes still match
+ *   node tools/make-tunes.mjs --write    punch them again
  */
 
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -203,9 +208,10 @@ function tape(title, notes, extraComments = [], digits = 1) {
 }
 
 /**
- * Only pitches from about 125 Hz up to 500 Hz are usable: below that a note
- * eats the whole tape, and above it the spacing is so short that the tuning
- * falls apart. That is CSIRAC's range, not a choice made here.
+ * Only pitches from about 125 Hz up to 500 Hz are usable. Below that a note
+ * eats the whole tape; above it the period is down to the length of a single
+ * command, so there is no room left to put a word anywhere but on every one of
+ * them. That is CSIRAC's range, not a choice made here.
  */
 const TUNES = {
     "Scale.cvt": {
@@ -273,12 +279,36 @@ const TUNES = {
     },
 };
 
+const writing = process.argv.includes("--write");
+let differ = 0;
+
 for (const [name, spec] of Object.entries(TUNES)) {
     const built = tape(spec.title, spec.notes, spec.comments, spec.digits);
-    writeFileSync(join(TAPES, name), built.text);
+    const path = join(TAPES, name);
+
+    let state;
+    if (writing) {
+        writeFileSync(path, built.text);
+        state = "punched";
+    } else {
+        // Read as latin1 and compare as text: these are punched CRLF and must
+        // come back byte for byte, so nothing here may normalise line endings.
+        let bundled = null;
+        try {
+            bundled = readFileSync(path, "latin1");
+        } catch {
+            bundled = null;
+        }
+        if (bundled === built.text) state = "matches the bundled tape";
+        else {
+            state = bundled === null ? "NOT BUNDLED" : "DIFFERS from the bundled tape";
+            differ++;
+        }
+    }
+
     console.log(
         `${name.padEnd(14)} ${String(built.rows).padStart(3)} rows,`,
-        `${(built.cycles * MEMORY_CYCLE_SECONDS).toFixed(2)}s`,
+        `${(built.cycles * MEMORY_CYCLE_SECONDS).toFixed(2)}s  ${state}`,
     );
     for (const note of built.tuning.filter((n, i, a) => a.findIndex((m) => m.name === n.name) === i)) {
         if (note.named) {
@@ -290,4 +320,12 @@ for (const [name, spec] of Object.entries(TUNES)) {
             console.log(`   a loop of ${note.spacing} commands =`, `${note.actual.toFixed(1)} Hz`);
         }
     }
+}
+
+if (differ) {
+    console.error(
+        `\n${differ} tape${differ === 1 ? "" : "s"} would be changed. ` +
+            "Run with --write only if that is meant: these are archives.",
+    );
+    process.exit(1);
 }

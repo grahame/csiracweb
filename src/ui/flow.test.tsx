@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { MachineProvider } from "./MachineContext";
 
-const TAPES = join(import.meta.dirname, "..", "..", "public", "tapes");
+const PUBLIC = join(import.meta.dirname, "..", "..", "public");
 
 /**
  * Render the whole application, routing included. HashRouter is used rather
@@ -39,15 +39,18 @@ function renderApp() {
 beforeEach(() => {
     runFramesFast();
 
-    // Serve the bundled tapes from disk, standing in for the dev server.
+    // Serve the bundled tapes from disk, standing in for the dev server, which
+    // puts everything under public at the site root. The directory is part of
+    // the path because the CSIRAC tape images and the tapes punched by this
+    // project are kept apart: see fetchTape.
     vi.stubGlobal(
         "fetch",
         vi.fn(async (url: string) => {
-            const name = String(url).split("/").pop() ?? "";
+            const asked = /(?:tapes|tunes)\/[^/]+$/.exec(String(url));
             return {
                 ok: true,
                 status: 200,
-                text: async () => readFileSync(join(TAPES, name), "utf8"),
+                text: async () => readFileSync(join(PUBLIC, asked?.[0] ?? ""), "utf8"),
             } as Response;
         }),
     );
@@ -870,16 +873,18 @@ describe("writing Interprogram", () => {
     /**
      * Wait for the punch to have something on it.
      *
-     * The watched run is a whole session at CSIRAC's thousand commands a
-     * second — some fifty thousand of them, seventeen to a frame — and the
-     * machine is stopped at each of the seven steps for a couple of seconds so
-     * that the step coming can be read before it happens, which is a quarter
-     * of a minute of the wait on its own. It lands around thirty seconds here.
-     * The allowance is that with room for a loaded machine; see
+     * The watched run is a whole session at CSIRAC's own speed. That is a
+     * thousand memory cycles a second, seventeen to a frame, which comes to
+     * four or five hundred commands a second because a command took two or
+     * three memory cycles; the session is some fifty thousand of them. On top
+     * of that the machine is stopped at each of the seven steps for a couple of
+     * seconds so that the step coming can be read before it happens, which is a
+     * quarter of a minute of the wait on its own. It lands around eighty
+     * seconds here. The allowance is that with room for a loaded machine; see
      * OPERATOR_PAUSE_MS, and testTimeout in vitest.config.ts, which has to be
      * larger again.
      */
-    const punch = async () => await screen.findByText(/CSIRAC INTERPROGRAM COMPILED/, undefined, { timeout: 60_000 });
+    const punch = async () => await screen.findByText(/CSIRAC INTERPROGRAM COMPILED/, undefined, { timeout: 150_000 });
 
     it("is reached from the tape picker by the button as well as the sentence", async () => {
         const user = userEvent.setup();
@@ -1048,7 +1053,7 @@ describe("writing Interprogram", () => {
             () => {
                 expect(screen.getByText(/Finished: the program hooted/)).toBeTruthy();
             },
-            { timeout: 40_000 },
+            { timeout: 150_000 },
         );
 
         const punched = (await punch()).textContent ?? "";

@@ -9,8 +9,9 @@
  * entries that only made sense under DOS have
  * been dropped: the option to blank the video during execution existed to make
  * long programs run faster, and there is no speed setting to replace it with,
- * because the control desk had none. CSIRAC ran at about a thousand commands a
- * second and so does this.
+ * because the control desk had none. CSIRAC ran at a memory cycle of a
+ * millisecond, which is four or five hundred commands a second, and so does
+ * this.
  */
 
 import { useState } from "react";

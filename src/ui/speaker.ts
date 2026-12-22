@@ -1,54 +1,59 @@
 /**
  * The loudspeaker.
  *
- * CSIRAC had no sound hardware. The speaker was wired to destination P, and a
- * word sent there went to it as a train of digit pulses. So the pitch you heard
- * was simply how often the program sent a word: a loop of four commands gives
- * a cycle every four command times, and the timbre came from how many digits
- * were set in the word. That is how CSIRAC came to play music in 1950, the
- * first computer anywhere to do so.
+ * CSIRAC had no sound hardware. The speaker was a Rola 5C on the console frame,
+ * wired as a destination on the digit trunk, so a word sent to P went to it as
+ * the train of digit pulses the word is. Both halves of a note follow from that
+ * and from nothing else: the pitch is how often the program sends a word, and
+ * the tone and the loudness are which digits the word has set.
  *
  * The DOS emulator could not reproduce any of this. It played a fixed 220 Hz
  * blip for every non-zero word, and its notes say as much: "it is not possible
  * to reproduce the CSIRAC music, which uses variations in the digit trains sent
  * to the speaker".
  *
- * Here the pulses are kept with the instruction count at which they happened,
- * and the waveform is built from those. Pitch therefore comes out of the
+ * Here each word is kept with the reading of the machine's clock at which it was
+ * sent, and the waveform is built from those. Pitch therefore comes out of the
  * program rather than being imposed, and it stays right however fast the
- * emulator is being run: the emulator's speed and the speed of the sound are
- * two different things.
+ * emulator is being run: the emulator's speed and the speed of the sound are two
+ * different things. The clock is counted in memory cycles rather than in
+ * commands because a command was not always the same length; that is what set
+ * the pitch, and `instructionCycles` in the machine is where it lives.
  */
 
 /**
- * How long one memory cycle took on CSIRAC, in seconds.
+ * How many digits a word is, and so how the speaker was driven by one.
  *
- * The main store was mercury delay line and a memory cycle is one revolution of
- * it. Every instruction took a whole number of these — two, three or four — so
- * this is the unit the machine's own clock counts in, and everything audible
- * follows from it. The two command hoot in the programming manual is four
- * memory cycles round, so it sounds at 250 Hz.
+ * A word did not reach the speaker as a click, or as a level. CSIRAC was a
+ * serial machine and the speaker was simply a destination on the digit trunk,
+ * so what it got was the word itself: twenty digits, one after another, filling
+ * the memory cycle the word was sent in. A digit that is set drives the cone, a
+ * digit that is clear does not. That is the whole of it, and it is why the
+ * programming manual's phrase for the volume control is "variations in the
+ * digit trains": the word is the waveform, and its loudness, its length and its
+ * tone are all the same fact.
+ *
+ * The tune tapes make this plain. T746's control rows set words like
+ *
+ *     787455   ##########........##      525280   .....#####.........#
+ *     524384   .....##............#      525311   ##########.........#
+ *
+ * which are not levels but pulse shapes: a run of digits whose length is how
+ * long the cone is pushed for.
+ *
+ * Measured against `docs/csirac-sample-abc.mp3`, on the energy above a kilohertz
+ * against the energy below it — a measure that needs no harmonic tracking, so
+ * nothing drifts — four sustained notes of the recording come out at +0.4, +1.1,
+ * +3.9 and +0.1 dB. This model, with the widest of the words above, gives +0.3,
+ * +0.3, +3.0 and +0.3. Driving the cone flat for the whole memory cycle instead
+ * gives -3.4, -3.0, -2.3 and -1.9: dull by two to six decibels, because a
+ * rectangle a millisecond long has far less above a kilohertz than a train of
+ * fifty microsecond digits does.
  */
+export const DIGITS_PER_WORD = 20;
+
+/** How long one memory cycle took, and so how long a word's digit train lasts. */
 export const MEMORY_CYCLE_SECONDS = 0.001;
-
-/**
- * How long one word drove the loudspeaker, in seconds.
- *
- * A word did not reach the speaker as an instant click. CSIRAC's store was
- * mercury delay line with a memory cycle of a millisecond, and the digit train
- * a word sent to destination P occupied one of those cycles, so the speaker was
- * driven for a millisecond and then let go.
- *
- * This is audible, and it is what the surviving recordings sound like. A pulse
- * train of millisecond bursts at 266 Hz — a four millisecond period — is a
- * quarter duty rectangular wave, which nulls every fourth harmonic. Measured
- * against the reference recording in `docs/csirac-sample-abc.mp3`, the fourth,
- * eighth and twelfth harmonics are all some thirty decibels down on the first,
- * exactly as a quarter duty wave puts them, and the first three harmonics come
- * out at 0, -4.3 and -9.3 dB against this model's 0, -3.6 and -11.9. A short
- * click instead gives 0, -0.4 and -1.0: far too bright, and with no null.
- */
-export const SPEAKER_BURST_SECONDS = 0.001;
 
 /** A word sent to the speaker, and the machine's clock in memory cycles. */
 interface Pulse {
@@ -117,10 +122,7 @@ export class Speaker {
         for (const pulse of pulses) {
             const offset = Math.floor((pulse.at - this.renderedTo) * MEMORY_CYCLE_SECONDS * rate);
             if (offset < 0 || offset >= frames) continue;
-            // The word's digits set how hard the speaker is driven, which is what
-            // gives one program a different voice from another.
-            const strength = popCount(pulse.word) / 20;
-            writeBurst(samples, offset, strength, rate);
+            writeDigitTrain(samples, offset, pulse.word, rate);
         }
 
         // The speaker and its amplifier passed no direct current, so a train of
@@ -181,7 +183,7 @@ export class Speaker {
             if (!this.context) {
                 this.context = new AudioContext();
                 this.gain = this.context.createGain();
-                this.gain.gain.value = 0.09;
+                this.gain.gain.value = 0.063;
                 this.gain.connect(this.context.destination);
             }
             if (this.context.state === "suspended") void this.context.resume();
@@ -194,26 +196,21 @@ export class Speaker {
 }
 
 /**
- * One word at the speaker: driven hard for a memory cycle, then let go.
+ * One word at the speaker, digit by digit.
  *
- * A train of these at rate f is heard as a tone of pitch f, with the buzz
- * CSIRAC was known for. The edges are eased over a few samples because the cone
- * had mass and could not step; without that the corners alias into a whistle
- * that the machine never made.
+ * The twenty digits divide the memory cycle between them, so each is fifty
+ * microseconds — a couple of samples at any ordinary rate, which is coarse, but
+ * the digit rate is above hearing anyway and what is audible is the shape the
+ * set digits make. The least significant digit goes first, as it must on a
+ * machine whose adder works serially; on a repeating pulse train the order only
+ * moves the phase, so nothing here turns on it.
  */
-function writeBurst(samples: Float32Array, offset: number, strength: number, rate: number) {
-    const length = Math.max(2, Math.round(rate * SPEAKER_BURST_SECONDS));
-    const edge = Math.max(1, Math.round(rate * 0.00005));
-    for (let n = 0; n < length && offset + n < samples.length; n++) {
-        const rise = Math.min(1, (n + 1) / edge);
-        const fall = Math.min(1, (length - n) / edge);
-        samples[offset + n] += strength * Math.min(rise, fall);
+function writeDigitTrain(samples: Float32Array, offset: number, word: number, rate: number) {
+    const digit = (rate * MEMORY_CYCLE_SECONDS) / DIGITS_PER_WORD;
+    for (let n = 0; n < DIGITS_PER_WORD; n++) {
+        if (!(word & (1 << n))) continue;
+        const from = offset + Math.round(n * digit);
+        const to = Math.min(offset + Math.round((n + 1) * digit), samples.length);
+        for (let at = Math.max(from, 0); at < to; at++) samples[at] += 1;
     }
-}
-
-/** How many digits of the word are set. */
-function popCount(word: number): number {
-    let count = 0;
-    for (let bit = 0; bit < 20; bit++) if (word & (1 << bit)) count++;
-    return count;
 }

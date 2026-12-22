@@ -14,10 +14,17 @@ import { runToStop } from "./run";
 import { Tape } from "./tape";
 import { P11, P19, P20, fromScale32, fromScale32Quad, toSigned } from "./word";
 
-const TAPES = join(import.meta.dirname, "..", "..", "public", "tapes");
+const PUBLIC = join(import.meta.dirname, "..", "..", "public");
 
+/**
+ * Mount a tape by the name the console offers it under, which is the same
+ * resolution `fetchTape` does in the browser: a bare name is one of the CSIRAC
+ * tape images in `public/tapes`, and a name with a directory in it is a path,
+ * because a tape punched by this project is kept apart from the archive.
+ */
 function tape(name: string): Tape {
-    return new Tape(name, readFileSync(join(TAPES, name), "utf8"));
+    const path = name.includes("/") ? join(PUBLIC, name) : join(PUBLIC, "tapes", name);
+    return new Tape(name.slice(name.lastIndexOf("/") + 1), readFileSync(path, "utf8"));
 }
 
 /**
@@ -131,35 +138,27 @@ describe("the tune tapes", () => {
 
     /**
      * The pitch of each note, as the mean spacing of the words sent while it
-     * sounded. The notes run straight into one another on these tapes, so the
-     * spans are the ones the tape was punched to — `tools/make-tunes.mjs` — and
-     * not something to be found in the pulses.
+     * sounded.
+     *
+     * A note is a run of evenly spaced words. What separates one from the next
+     * is the silence the tape leaves between them, which is far longer than any
+     * spacing inside a note, so the notes can be picked out of the pulses
+     * themselves rather than being looked for where the tape was punched to put
+     * them.
      */
-    function pitches(at: number[], spans: readonly (readonly [start: number, end: number])[]): number[] {
-        // The spans are measured from the first word sent, because the tape may
-        // open with a few commands that build the word up before any of it is
-        // heard, and because the clock is read after a command rather than
-        // before it.
-        const origin = at[0];
-        return spans.map(([start, end]) => {
-            const gaps = at
-                .slice(1)
-                .map((pulse, index) => ({ at: at[index] - origin, gap: pulse - at[index] }))
-                .filter((entry) => entry.at >= start && entry.at < end)
-                .map((entry) => entry.gap);
-            return 1000 / (gaps.reduce((sum, gap) => sum + gap, 0) / gaps.length);
-        });
-    }
+    function pitches(at: number[]): number[] {
+        const gaps = at.slice(1).map((pulse, index) => pulse - at[index]);
+        const sorted = [...gaps].sort((a, b) => a - b);
+        const silence = 2 * sorted[sorted.length >> 1];
 
-    /** Note spans from a run of lengths in milliseconds, as the tape lays them out. */
-    function spansOf(lengths: readonly number[]): [number, number][] {
-        const spans: [number, number][] = [];
-        let start = 0;
-        for (const length of lengths) {
-            spans.push([start, start + length]);
-            start += length;
+        const notes: number[][] = [[]];
+        for (const gap of gaps) {
+            if (gap > silence) notes.push([]);
+            else notes[notes.length - 1].push(gap);
         }
-        return spans;
+        return notes
+            .filter((note) => note.length > 3)
+            .map((note) => 1000 / (note.reduce((sum, gap) => sum + gap, 0) / note.length));
     }
 
     /** Check each note landed within a quarter tone of where it was aimed. */
@@ -180,24 +179,22 @@ describe("the tune tapes", () => {
         const at = play("Hoot.cvt");
         expect(at.length).toBeGreaterThan(100);
         expect(spacings(at)).toEqual([4, 5, 6]);
-        expectInTune(pitches(at, [[0, 700]]), [228.8]);
+        expectInTune(pitches(at), [228.8]);
     });
 
     it("plays a scale, each note dithered to land near its pitch", () => {
         const at = play("Scale.cvt");
         // C D E F G A B C, and every one within a quarter tone of where it
-        // should be: no two of the eight share a spacing any longer, because
-        // the gaps fall either side of the pitch rather than rounding to it.
-        const spans = spansOf([90, 90, 90, 90, 90, 90, 90, 130]);
-        expectInTune(pitches(at, spans), [130.8, 146.8, 164.8, 174.6, 196.0, 220.0, 246.9, 261.6]);
+        // should be. No two of the eight share a spacing, because the gaps fall
+        // either side of the pitch rather than rounding to it.
+        expectInTune(pitches(at), [130.8, 146.8, 164.8, 174.6, 196.0, 220.0, 246.9, 261.6]);
     });
 
     it("plays the chime, and stops", () => {
         const at = play("Chime.cvt");
         expect(at.length).toBeGreaterThan(50);
         // E3, C3, D3, G3, the four notes of a doorbell, with a rest between each.
-        const spans = spansOf([150, 20, 150, 20, 150, 20, 220]).filter((_, index) => index % 2 === 0);
-        expectInTune(pitches(at, spans), [164.8, 130.8, 146.8, 196.0]);
+        expectInTune(pitches(at), [164.8, 130.8, 146.8, 196.0]);
     });
 
     it("drives the speaker twice as hard for the chime as for the others", () => {
@@ -491,7 +488,7 @@ describe("threading a tape into the reader", () => {
     it("leaves a tape with no leader where it is", () => {
         // Sqrt.dat starts with a punched row, and its program expects the first
         // I to hand over whatever the input register happened to hold.
-        const threaded = new Tape("Sqrt.dat", readFileSync(join(TAPES, "Sqrt.dat"), "utf8"));
+        const threaded = new Tape("Sqrt.dat", readFileSync(join(PUBLIC, "tapes", "Sqrt.dat"), "utf8"));
         expect(threaded.thread()).toBeNull();
         expect(threaded.position).toBe(0);
     });
@@ -532,6 +529,43 @@ describe("the music player (T746) and its tune tapes", () => {
         expect(scale.every((note) => note.duration === 2)).toBe(true);
         // The player stops at the first blank row, so the blank tail is left unread.
         expect(machine.dataTape?.position).toBe(37);
+    });
+
+    it("plays LucyLong.mus as the eight notes transcribed off the recording", () => {
+        // Punched by tools/make-lucy-long.mjs from docs/csirac-sample-abc.mp3, so
+        // this is the check that the transcription survives the player: the notes
+        // it asks for are the notes that come out, at the length asked for.
+        const machine = load("player.cvt", "tunes/LucyLong.mus");
+        machine.readFrom(true);
+
+        const notes: { pitch: number; beats: number; at: number[] }[] = [];
+        machine.onHoot = (_word, at) => {
+            if (notes.length) notes[notes.length - 1].at.push(at);
+        };
+        for (let obeyed = 0; obeyed < 1_000_000; obeyed++) {
+            const readingARow = machine.s >> 10 === fromScale32(0, 26);
+            if (machine.step()) break;
+            if (readingARow) notes.push({ pitch: machine.c >> 5, beats: machine.c & 31, at: [] });
+        }
+
+        const sounded = notes.filter((note) => note.at.length > 1);
+        expect(sounded.map((note) => note.pitch)).toEqual([20, 17, 17, 18, 20, 28, 28, 25]);
+        expect(sounded.map((note) => note.beats)).toEqual([3, 10, 3, 3, 3, 6, 6, 11]);
+
+        // The rest between the two E3s: the speaker word is set to zero, so the
+        // row after it makes no sound at all.
+        expect(notes.filter((note) => note.at.length === 0).map((note) => note.beats)).toContain(2);
+
+        // Onset to onset, against the recording as measured. A duration digit
+        // steps in about 60 ms, so nothing can be nearer than half of that.
+        const onsets = sounded.map((note) => note.at[0] / 1000);
+        const heard = onsets.slice(1).map((at, index) => at - onsets[index]);
+        const recorded = [0.23, 0.84, 0.227, 0.227, 0.233, 0.417, 0.413];
+        // The two E4s are the loose ones: semitone 28's duration digit steps in
+        // 76 ms there, so neither 6 beats nor 7 lands inside 30.
+        heard.forEach((gap, index) => {
+            expect(Math.abs(gap - recorded[index])).toBeLessThan(0.04);
+        });
     });
 
     it("plays Tune1.mus to the end of the tape", () => {

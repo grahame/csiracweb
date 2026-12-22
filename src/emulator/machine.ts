@@ -89,7 +89,17 @@ const LATE_IN_THE_MEMORY_CYCLE = new Set([12, 13, 14]);
  * > multiply which needed four cycle times anyhow).
  *
  * So an instruction costs two cycles, plus one for each of its two addresses
- * that comes round too late in the revolution to be caught in time.
+ * that comes round too late in the revolution to be caught in time. Paul
+ * Doornbusch, who reconstructed the CSIRAC music, describes the same mechanism
+ * from the other end: "each memory tube was a delay line, so the data in each
+ * position in a memory tube required a different time to access. It was possible
+ * to calculate this time and determine how long after the start of a clock or
+ * access cycle the data was read." He puts it at the centre of the difficulty of
+ * writing any music at all — it "would prove problematic for any time-critical
+ * application, such as playing music in real time" — and it is what the tune
+ * tapes are built on: "numbers were placed in specific memory locations in such
+ * a way that when they were read out and sent to the speaker, they were pulses
+ * with a pre-determined period."
  *
  * **Which positions are too late was recovered from the music.** T746 carries a
  * table of the frequency it wants for each of its 39 semitones, and 31 of its

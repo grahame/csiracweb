@@ -111,16 +111,22 @@ export const CSIRAC_TAPES = [
     {
         name: "player.cvt",
         title: "Music player (T746)",
-        data: ["Tune1.mus", "Scale.mus"],
+        data: ["Tune1.mus", "Scale.mus", "tunes/LucyLong.mus"],
         notes:
-            "The program that played tunes on the loudspeaker, dated 1998 when the CSIRAC " +
-            "music was reconstructed. Choose a tune, read the program in, press U to switch " +
+            "The program that played tunes on the loudspeaker. Music on CSIRAC started with " +
+            "Geoff Hill, who had perfect pitch and wrote his tunes as programs; this is the " +
+            "other kind, written around 1957 by Professor Cherry at the University of " +
+            "Melbourne so that anyone who could read music could punch a score, or pianola " +
+            "tape, and hear it played. The tape is headed Lucy Long, which is what the Age " +
+            "reported the machine humming in 1960; LucyLong.mus is that fragment transcribed " +
+            "back off the one surviving recording, and the other two came from JEmu. " +
+            "Choose a tune, read the program in, press U to switch " +
             "the reader to the tune tape, then RETURN. A tune tape row is a note – pitch in " +
             "semitones, then how long to hold it – and a row with a Y punch sets how hard the " +
-            "speaker is driven, which is how the tune is phrased. The tune will not come out " +
-            "in tune: CSIRAC set its pitch by how long each command took, and that depended " +
-            "on where in the mercury store the command and its operand sat, which this " +
-            "emulator does not reproduce.",
+            "speaker is driven, which is how the tune is phrased. The pitch is the time a " +
+            "command took, which on CSIRAC depended on where in the mercury store the command " +
+            "and the address it named happened to sit; that timing is reproduced here, so the " +
+            "tunes come out in tune.",
     },
 ] as const;
 
@@ -182,19 +188,20 @@ export const EMULATOR_TAPES = [
         data: [],
         notes:
             "The programming manual's hoot stop, used to attract the operator's attention: " +
-            "the two command loop 31 31 K P / 31 30 K PS, written straight out. At a " +
-            "thousand commands a second that is 500 Hz: nothing sets the pitch but the " +
-            "spacing.",
+            "the two command loop 31 31 K P / 31 30 K PS, written straight out. A command is " +
+            "two or three memory cycles of a millisecond each, so that is about 230 Hz: " +
+            "nothing sets the pitch but the spacing.",
     },
     {
         name: "Scale.cvt",
         title: "A scale",
         data: [],
         notes:
-            "Eight notes, to hear what CSIRAC could and could not play. The spacing between " +
-            "words sent to the speaker is a whole number of commands, and there are fewer to " +
-            "choose from the higher the note, so the eight come out as only five pitches: E " +
-            "and F are the same note, so are G and A, and so are B and C.",
+            "Eight notes, to hear what CSIRAC could and could not play. A word can only go to " +
+            "the speaker on a command boundary, and a command is two or three memory cycles, " +
+            "so no note sits exactly where it should. Each word is punched at whichever " +
+            "boundary is nearest, which leaves the gaps falling either side of the pitch " +
+            "wanted and the ear hearing the average: the same dither the CSIRAC music used.",
     },
     {
         name: "Chime.cvt",
@@ -480,11 +487,20 @@ function TapeList({
  */
 function dataTapeLabel(name: string): string {
     const example = INTERPROGRAM_EXAMPLES.find((candidate) => candidate.name === name);
-    return example ? exampleLabel(example) : name;
+    return example ? exampleLabel(example) : basename(name);
+}
+
+/** The file name on its own, for a tape offered from somewhere other than public/tapes. */
+function basename(name: string): string {
+    return name.slice(name.lastIndexOf("/") + 1);
 }
 
 async function fetchTape(name: string): Promise<TapeFile> {
-    const response = await fetch(`${import.meta.env.BASE_URL}tapes/${name}`);
+    // A name with a directory in it is a path from the site root. public/tapes
+    // holds the CSIRAC tape images and is an archive; a tape punched by this
+    // project is kept apart from them, under public/tunes.
+    const path = name.includes("/") ? name : `tapes/${name}`;
+    const response = await fetch(`${import.meta.env.BASE_URL}${path}`);
     if (!response.ok) throw new Error(`${name} could not be read (${response.status})`);
-    return { name, text: await response.text() };
+    return { name: basename(name), text: await response.text() };
 }

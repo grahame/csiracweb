@@ -104,20 +104,21 @@ read in programme tape"*. A tape stopping on blank tape is a picture.
 
 ## What has been measured
 
-At CSIRAC speed, about a thousand commands a second, reading a tape in is
-something to watch rather than something instant:
+At CSIRAC speed — a memory cycle of a millisecond, which comes to four or five
+hundred commands a second — reading a tape in is something to watch rather than
+something instant:
 
 | Tape | Rows | Load | Reader rate |
 | --- | --- | --- | --- |
-| `T712A.cvt` | 96 | 0.4 s | 111 rows/sec |
-| `Sqrt.cvt` | 205 | 2.0 s | 83 rows/sec |
-| `A2Test.cvt` | 487 | 4.9 s | 91 rows/sec |
-| `InterProgram.cvt` | 3715 | 4.8 s | 100 rows/sec |
+| `T712A.cvt` | 96 | 0.9 s | 71 rows/sec |
+| `Sqrt.cvt` | 205 | 4.3 s | 47 rows/sec |
+| `A2Test.cvt` | 487 | 10.8 s | 45 rows/sec |
+| `InterProgram.cvt` | 3715 | 10.3 s | 41 rows/sec |
 
-About 90 rows a second is roughly one and a half rows per animation frame:
-quick enough to read as machinery, slow enough to follow. These are rates the
-emulation produces at a thousand commands a second, not a measurement of how
-fast CSIRAC's photoelectric reader actually ran, which is not to hand.
+About 45 rows a second is three rows to four animation frames: quick enough to
+read as machinery, slow enough to follow. These are rates the emulation produces
+at CSIRAC's speed, not a measurement of how fast CSIRAC's photoelectric reader
+actually ran, which is not to hand.
 
 ## The strip
 
